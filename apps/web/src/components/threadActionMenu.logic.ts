@@ -21,6 +21,8 @@ export type ThreadActionMenuId =
   | `snooze:${string}`
   | "unsnooze"
   | "rename"
+  | "move-under"
+  | "move-to-top-level"
   | "regenerate-title"
   | "mark-unread"
   | "share-guest"
@@ -130,6 +132,8 @@ export interface ThreadActionMenuState {
   readonly canContinueElsewhere?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  readonly canMoveUnder?: boolean;
+  readonly canMoveToTopLevel?: boolean;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -234,6 +238,12 @@ export function buildThreadActionMenuItems(
       disabled: state.canRename === false,
       separatorBefore: true,
     },
+    ...(state.canMoveUnder
+      ? [{ id: "move-under" as const, label: resolve(msg("Move under…")), icon: "folder" }]
+      : []),
+    ...(state.canMoveToTopLevel
+      ? [{ id: "move-to-top-level" as const, label: resolve(msg("Move to top level")) }]
+      : []),
     ...(state.supports.titleRegeneration
       ? [
           {

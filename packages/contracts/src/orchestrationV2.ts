@@ -234,17 +234,39 @@ export const OrchestrationV2AppThreadLineage = Schema.Struct({
   parentThreadId: Schema.NullOr(ThreadId),
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
   rootThreadId: ThreadId,
+  /** Absent follows creation lineage. Null explicitly places the thread at the top level. */
+  sidebarParentThreadId: Schema.optional(Schema.NullOr(ThreadId)),
   sideChat: Schema.optional(Schema.Boolean),
   /** An agent step of a workflow run, which the thread's `workflowRun` names. */
   workflowStep: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2AppThreadLineage = typeof OrchestrationV2AppThreadLineage.Type;
 
+export function sidebarParentThreadIdOf(
+  lineage: Pick<
+    OrchestrationV2AppThreadLineage,
+    | "sidebarParentThreadId"
+    | "parentThreadId"
+    | "relationshipToParent"
+    | "sideChat"
+    | "workflowStep"
+  >,
+): ThreadId | null {
+  if (lineage.sideChat === true || lineage.workflowStep === true) return null;
+  if (lineage.sidebarParentThreadId !== undefined) return lineage.sidebarParentThreadId;
+  return lineage.relationshipToParent === null ? null : lineage.parentThreadId;
+}
+
 /**
  * Subagents and side chats live inside their parent's view, and a workflow run's agent steps
  * inside the run's, never in thread lists.
  */
-export const isListedThreadLineage = (lineage: OrchestrationV2AppThreadLineage): boolean =>
+export const isListedThreadLineage = (
+  lineage: Pick<
+    OrchestrationV2AppThreadLineage,
+    "relationshipToParent" | "sideChat" | "workflowStep"
+  >,
+): boolean =>
   lineage.relationshipToParent !== "subagent" &&
   lineage.sideChat !== true &&
   lineage.workflowStep !== true;
@@ -3445,6 +3467,8 @@ export const OrchestrationV2Command = Schema.Union([
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
     /** Only the server sets this, for a thread that is a workflow run's agent step. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
+    /** Only the server sets this for a launch from another thread in the same project. */
+    sidebarParentThreadId: Schema.optional(ThreadId),
     importedNativeThread: Schema.optional(
       Schema.Struct({
         ref: Schema.Struct({
@@ -3472,6 +3496,12 @@ export const OrchestrationV2Command = Schema.Union([
         workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
       }),
     ),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.sidebar-parent.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    parentThreadId: Schema.NullOr(ThreadId),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.archive"),

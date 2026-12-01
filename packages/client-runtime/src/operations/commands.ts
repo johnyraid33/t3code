@@ -650,6 +650,21 @@ export const pinThread = Effect.fn("EnvironmentCommands.pinThread")(function* (
 export interface SetThreadAutoSettleInput extends ThreadCommandInput {
   readonly enabled: boolean;
 }
+export interface SetThreadSidebarParentInput extends ThreadCommandInput {
+  readonly parentThreadId: ThreadId | null;
+}
+
+export const setThreadSidebarParent = Effect.fn("EnvironmentCommands.setThreadSidebarParent")(
+  function* (input: SetThreadSidebarParentInput) {
+    return yield* dispatch({
+      type: "thread.sidebar-parent.set",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      parentThreadId: input.parentThreadId,
+    });
+  },
+);
+
 export const setThreadAutoSettle = Effect.fn("EnvironmentCommands.setThreadAutoSettle")(function* (
   input: SetThreadAutoSettleInput,
 ) {

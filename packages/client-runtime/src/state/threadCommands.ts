@@ -59,6 +59,7 @@ import {
   reorderPinnedThread,
   reorderActiveThread,
   setThreadAutoSettle,
+  setThreadSidebarParent,
   settleThread,
   snoozeThread,
   startThreadTurn,
@@ -339,6 +340,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     setAutoSettle: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-auto-settle",
       execute: withShellReceipt(setThreadAutoSettle),
+      scheduler,
+      concurrency,
+    }),
+    setSidebarParent: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:set-sidebar-parent",
+      execute: setThreadSidebarParent,
       scheduler,
       concurrency,
     }),

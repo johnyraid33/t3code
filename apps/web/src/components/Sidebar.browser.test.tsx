@@ -1234,17 +1234,102 @@ describe("sidebar thread tree in project folders", () => {
     );
 
     await expect.element(screen.getByText(main.title).first()).toBeInTheDocument();
-    // Subagents are hidden from every list, and a fork is listed once, under its parent.
-    await expect.element(screen.getByText("Child 1")).not.toBeInTheDocument();
+    // A fork is listed once, under its parent; subagents stay in the parent's view.
     await expect.element(screen.getByText("Child 2")).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: "Show 2 child threads" }));
+    await userEvent.click(screen.getByRole("button", { name: "Show 1 child thread" }));
 
-    await expect.element(screen.getByText("Child 1")).toBeInTheDocument();
     await expect.element(screen.getByText("Child 2")).toBeInTheDocument();
+    await expect.element(screen.getByText("Child 1")).not.toBeInTheDocument();
     await expect.element(screen.getByTestId("sidebar-tree-guide").first()).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: "Hide 2 child threads" }));
-    await expect.element(screen.getByText("Child 1")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Hide 1 child thread" }));
+    await expect.element(screen.getByText("Child 2")).not.toBeInTheDocument();
+  });
+
+  it("moves an ordinary thread under a project peer and then returns it to the top level", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+
+    const web = project("move-web");
+    const other = project("move-other");
+    const parent = threadShell(web.id, 41);
+    const child = threadShell(web.id, 42);
+    const excluded = threadShell(other.id, 43);
+    vi.mocked(useProjects).mockReturnValue([web, other]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([parent, child, excluded]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          web.environmentId,
+          {
+            environment: { capabilities: { threadSidebarParent: true } },
+          } as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    vi.mocked(readEnvironmentScope).mockReturnValue(true);
+    const show = vi
+      .fn()
+      .mockResolvedValueOnce("move-under")
+      .mockResolvedValueOnce("move-to-top-level");
+    vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show } } as unknown as LocalApi);
+    const dispatch = vi.fn().mockResolvedValue({ _tag: "Success" });
+    vi.mocked(useOrchestrationCommand).mockReturnValue(dispatch);
+
+    const tree = () => (
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    );
+    await using screen = await render(tree());
+    const childRow = screen.getByText(child.title).first();
+    await userEvent.click(childRow, { button: "right" });
+    expect(show.mock.lastCall?.[0]).toContainEqual(
+      expect.objectContaining({ id: "move-under", label: "Move under…" }),
+    );
+    const picker = page.getByRole("dialog", { name: "Move under…" });
+    await expect.element(picker).toBeInTheDocument();
+    await expect.element(picker.getByText(excluded.title)).not.toBeInTheDocument();
+    await expect.element(picker.getByText(child.title)).not.toBeInTheDocument();
+    await userEvent.click(picker.getByText(parent.title));
+    await expect.element(picker).not.toBeInTheDocument();
+    expect(dispatch).toHaveBeenLastCalledWith({
+      environmentId: web.environmentId,
+      input: { threadId: child.id, parentThreadId: parent.id },
+    });
+
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      parent,
+      { ...child, lineage: { ...child.lineage, sidebarParentThreadId: parent.id } },
+      excluded,
+    ]);
+    await screen.rerender(tree());
+    const childKey = scopedThreadKey(scopeThreadRef(web.environmentId, child.id));
+    const parentKey = scopedThreadKey(scopeThreadRef(web.environmentId, parent.id));
+    const nestingRow = screen.container.querySelector(
+      `[data-sidebar-row="${CSS.escape(childKey)}"]`,
+    );
+    expect(nestingRow?.getAttribute("data-sidebar-parent")).toBe(parentKey);
+
+    await userEvent.click(childRow, { button: "right" });
+    expect(show.mock.lastCall?.[0]).toContainEqual(
+      expect.objectContaining({ id: "move-to-top-level", label: "Move to top level" }),
+    );
+    expect(dispatch).toHaveBeenLastCalledWith({
+      environmentId: web.environmentId,
+      input: { threadId: child.id, parentThreadId: null },
+    });
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      parent,
+      { ...child, lineage: { ...child.lineage, sidebarParentThreadId: null } },
+      excluded,
+    ]);
+    await screen.rerender(tree());
+    const rootRow = screen.container.querySelector(`[data-sidebar-row="${CSS.escape(childKey)}"]`);
+    expect(rootRow).not.toBeNull();
+    expect(rootRow?.getAttribute("data-sidebar-parent")).not.toBe(parentKey);
   });
 });

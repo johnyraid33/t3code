@@ -29,6 +29,7 @@ import {
   type GuestMessageId,
   isCompactionCommandMessage,
   isDeliveredProviderTurn,
+  isListedThreadLineage,
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
   MessageId,
@@ -86,6 +87,7 @@ import {
   TurnItemId,
   TrimmedNonEmptyString,
   managedRuntimeModeCeilingMessage,
+  sidebarParentThreadIdOf,
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
@@ -123,6 +125,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as ProjectStore from "./ProjectStore.ts";
@@ -675,6 +678,7 @@ export function threadHasUnfinishedWork(records: {
 function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
   switch (command.type) {
     case "thread.create":
+    case "thread.sidebar-parent.set":
     case "thread.archive":
     case "thread.unarchive":
     case "thread.delete":
@@ -1759,6 +1763,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const messageIntake = yield* KeyedLock.make<ThreadId>();
   const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
+  const sidebarParentLock = yield* Semaphore.make(1);
   // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
   const { managedPolicy } = serverSettings;
   const runtimeModeCeiling: RuntimeModeCeiling | undefined =
@@ -4255,6 +4260,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
+    const sidebarParent =
+      command.sidebarParentThreadId === undefined
+        ? null
+        : yield* findThread(command.sidebarParentThreadId);
     const thread: OrchestrationV2AppThread = {
       createdBy: command.createdBy,
       creationSource: command.creationSource,
@@ -4281,6 +4290,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         parentThreadId: null,
         relationshipToParent: null,
         rootThreadId: command.threadId,
+        ...(sidebarParent !== null &&
+        sidebarParent.projectId === command.projectId &&
+        sidebarParent.archivedAt === null &&
+        sidebarParent.deletedAt === null
+          ? { sidebarParentThreadId: sidebarParent.id }
+          : {}),
         ...(command.workflowRun === undefined ? {} : { workflowStep: true }),
       },
       forkedFrom: null,
@@ -6165,6 +6180,67 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
       } satisfies PendingOrchestrationEffectV2;
       yield* Ref.update(effects, (existing) => [...existing, pendingEffect]);
+    },
+  );
+
+  const dispatchThreadSidebarParent = Effect.fn("orchestrationV2.dispatch.threadSidebarParent")(
+    function* (
+      command: Extract<OrchestrationV2Command, { readonly type: "thread.sidebar-parent.set" }>,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    ) {
+      const reject = (cause: string) =>
+        new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause,
+        });
+      const thread = yield* findThread(command.threadId);
+      if (
+        thread === null ||
+        thread.deletedAt !== null ||
+        thread.archivedAt !== null ||
+        !isListedThreadLineage(thread.lineage)
+      ) {
+        return yield* reject("Only an unarchived, listed thread can move in the sidebar.");
+      }
+
+      if (command.parentThreadId !== null) {
+        const parent = yield* findThread(command.parentThreadId);
+        if (
+          parent === null ||
+          parent.projectId !== thread.projectId ||
+          parent.archivedAt !== null ||
+          parent.deletedAt !== null ||
+          !isListedThreadLineage(parent.lineage)
+        ) {
+          return yield* reject("Choose an unarchived thread in the same project and environment.");
+        }
+
+        const seen = new Set([thread.id]);
+        let ancestor: OrchestrationV2AppThread | null = parent;
+        while (ancestor !== null) {
+          if (seen.has(ancestor.id)) {
+            return yield* reject("Moving this thread there would create a cycle.");
+          }
+          seen.add(ancestor.id);
+          const nextParentId = sidebarParentThreadIdOf(ancestor.lineage);
+          ancestor = nextParentId === null ? null : yield* findThread(nextParentId);
+        }
+      }
+
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: thread.id,
+        providerInstanceId: thread.providerInstanceId,
+        occurredAt: yield* DateTime.now,
+        payload: {
+          ...thread,
+          lineage: { ...thread.lineage, sidebarParentThreadId: command.parentThreadId },
+        },
+      });
     },
   );
 
@@ -16624,6 +16700,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       | undefined;
     let updateDelegatedCompletionOnlyRunId: RunId | undefined;
     switch (command.type) {
+      case "thread.sidebar-parent.set":
+        yield* dispatchThreadSidebarParent(command, events);
+        break;
       case "thread.create": {
         yield* dispatchThreadCreate(command, events);
         const initialMessage = threadCreateInitialMessage(command);
@@ -17539,9 +17618,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         ),
       );
-      return yield* command.type === "thread.delete"
-        ? threadDispatch.withDeletionLock(cascade)
-        : cascade;
+      return yield* sidebarParentLock.withPermits(1)(
+        command.type === "thread.delete" ? threadDispatch.withDeletionLock(cascade) : cascade,
+      );
+    }
+    // Validate the graph and commit together against other moves and parent lifecycle commands.
+    if (
+      command.type === "thread.sidebar-parent.set" ||
+      command.type === "thread.project.adopt-folder" ||
+      (command.type === "thread.create" && command.sidebarParentThreadId !== undefined)
+    ) {
+      return yield* sidebarParentLock.withPermits(1)(dispatch);
     }
     // Taken before the lineage read, so a message whose read yields keeps its
     // place ahead of later messages to the same thread.
