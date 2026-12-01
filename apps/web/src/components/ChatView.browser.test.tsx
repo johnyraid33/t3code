@@ -32,7 +32,7 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { selectThreadDiffPanelSelection, useDiffPanelStore } from "~/diffPanelStore";
-import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
 import stylesheet from "~/index.css?inline";
 import { environmentContextRecord } from "~/lib/composerContextRecords";
 import { startWorkspaceFocus } from "~/lib/workspaceFocus";
@@ -267,6 +267,10 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
     // AppRoot brings its own router.
     router: false,
   });
+  // The inactive threads this test reads sit in the flat list, not in a project folder.
+  await act(() =>
+    __setClientSettingsForTests({ ...getClientSettings(), boringSidebarEnabled: false }),
+  );
   const badge = page.getByRole("button", {
     name: `Issue ${issue.displayKey}: ${issue.title}, Open`,
   });

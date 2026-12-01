@@ -43,6 +43,7 @@ import {
   ArrowRightLeftIcon,
   BotIcon,
   CheckIcon,
+  ChevronDownIcon,
   CircleAlertIcon,
   CircleCheckIcon,
   CircleDashedIcon,
@@ -247,6 +248,12 @@ function terminalProcessLabel(count: number, resolve: MessageResolver): string {
 
 // The compact provider's instance badge hangs 0.1875rem past the icon's right and bottom edges.
 // A clipped line ending in it keeps that much room past its right edge without moving its items.
+// Folder rows start their title at 2.25rem (ps-9); each level of the thread tree adds 1.25rem. The
+// chevron sits in the gutter left of the title and the guide under the parent's chevron.
+const TREE_ROW_BASE_REM = 2.25;
+const TREE_INDENT_REM = 1.25;
+const TREE_CHEVRON_BASE_REM = 1;
+const TREE_GUIDE_BASE_REM = 1.5;
 const LINE_BADGE_ROOM_CLASS_NAME = "-mr-0.75 pr-0.75";
 
 function SidebarProviderStack(props: {
@@ -653,6 +660,12 @@ type SidebarThreadRowProps = {
   variant: "card" | "slim" | "folder" | "folder-multiline";
   layout: SidebarRowLayout;
   navigationParent?: string | undefined;
+  // Where the row sits in its folder's thread tree: how far it is indented, and the branch of
+  // threads it spawned that the chevron opens. Only folder variants draw a tree.
+  treeDepth?: number | undefined;
+  treeChildCount?: number | undefined;
+  treeExpanded?: boolean | undefined;
+  onToggleTreeBranch?: ((threadKey: string) => void) | undefined;
   variantAction: SidebarSweepAction;
   settlementSupported: boolean;
   snoozeSupported: boolean;
@@ -1002,7 +1015,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const threadPrefetch = useThreadIntentPrefetch(threadRef);
   // A preview's sample thread does not exist on the server, so hovering it fetches nothing.
   const intentPrefetch = props.preview ? NO_INTENT_PREFETCH : threadPrefetch;
+  const treeChildCount = props.treeChildCount ?? 0;
+  const hasTreeBranch = treeChildCount > 0 && props.onToggleTreeBranch !== undefined;
   const handleClick = (event: ReactMouseEvent) => {
+    // The sidebar's arrow keys open and close a row with `aria-expanded` by clicking it with no
+    // pointer (`detail` 0); a thread with a branch toggles it there rather than opening.
+    if (hasTreeBranch && event.detail === 0) {
+      props.onToggleTreeBranch?.(threadKey);
+      return;
+    }
     onThreadClick(event, threadRef);
   };
   const handleAcknowledgeWokeClick = (event: ReactMouseEvent) => {
@@ -1699,6 +1720,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   if (variant !== "card") {
     const multiline = variant === "folder-multiline";
     const inFolder = variant === "folder" || multiline;
+    const treeDepth = props.treeDepth ?? 0;
+    const treeBranchLabel = props.treeExpanded
+      ? gt("{count, plural, one {Hide # child thread} other {Hide # child threads}}", {
+          count: treeChildCount,
+        })
+      : gt("{count, plural, one {Show # child thread} other {Show # child threads}}", {
+          count: treeChildCount,
+        });
     return (
       <li
         data-thread-item={threadKey}
@@ -1707,9 +1736,46 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         className={cn(
           "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
           metaLine !== null && multiline && "[contain-intrinsic-size:auto_--spacing(13.5)]",
-          sortable?.isDragging && "relative z-20",
+          (sortable?.isDragging || (inFolder && hasTreeBranch)) && "relative",
+          sortable?.isDragging && "z-20",
         )}
       >
+        {inFolder && hasTreeBranch ? (
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={treeBranchLabel}
+            data-testid="sidebar-tree-toggle"
+            onClick={(event) => {
+              event.stopPropagation();
+              props.onToggleTreeBranch?.(threadKey);
+            }}
+            className="absolute inset-y-0 z-10 flex w-4 cursor-pointer items-center justify-center rounded-sm text-sidebar-foreground/60 hover:text-sidebar-foreground"
+            style={{
+              insetInlineStart: `${TREE_CHEVRON_BASE_REM + treeDepth * TREE_INDENT_REM}rem`,
+              height: "2.25rem",
+            }}
+          >
+            <ChevronDownIcon
+              aria-hidden
+              className={cn(
+                "size-3.5 transition-transform duration-150",
+                !props.treeExpanded && "-rotate-90",
+              )}
+            />
+          </button>
+        ) : null}
+        {inFolder && treeDepth > 0 ? (
+          // The guide runs down the left of a branch, under its parent's chevron.
+          <span
+            aria-hidden
+            data-testid="sidebar-tree-guide"
+            className="pointer-events-none absolute inset-y-0 w-px bg-sidebar-border/70"
+            style={{
+              insetInlineStart: `${TREE_GUIDE_BASE_REM + (treeDepth - 1) * TREE_INDENT_REM}rem`,
+            }}
+          />
+        ) : null}
         <ThreadHoverCardTrigger
           card={detailsTooltip}
           disabled={isRenaming || sortable?.isDragging || props.preview}
@@ -1722,6 +1788,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               data-sidebar-parent={props.navigationParent}
               aria-label={accessibility.label}
               aria-current={accessibility.current}
+              aria-expanded={inFolder && hasTreeBranch ? (props.treeExpanded ?? false) : undefined}
               data-testid={inFolder ? "sidebar-row-folder" : "sidebar-row-slim"}
               aria-busy={isRegeneratingTitle || undefined}
               className={cn(
@@ -1732,6 +1799,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 // Lines titles up with the folder name, past its chevron and icon.
                 inFolder && "ps-9",
               )}
+              style={
+                inFolder && treeDepth > 0
+                  ? { paddingInlineStart: `${TREE_ROW_BASE_REM + treeDepth * TREE_INDENT_REM}rem` }
+                  : undefined
+              }
               onClick={handleClick}
               onPointerEnter={intentPrefetch.onPointerEnter}
               onPointerLeave={intentPrefetch.onPointerLeave}
