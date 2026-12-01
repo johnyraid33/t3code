@@ -59,7 +59,9 @@ import {
 import {
   AuthOrchestrationOperateScope,
   type ContextMenuSource,
+  isListedThreadLineage,
   ProjectId,
+  sidebarParentThreadIdOf,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -179,6 +181,7 @@ import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { cn } from "~/lib/utils";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
 import { ProjectRowActions } from "./ProjectComboboxRow";
+import { SidebarThreadParentPicker } from "./sidebar/SidebarThreadParentPicker";
 import {
   buildDraftActionMenuItems,
   buildThreadActionMenuItems,
@@ -280,7 +283,12 @@ import {
   type SidebarProviderEntry,
   type SidebarSweepAction,
 } from "./sidebar/SidebarThreadRow";
-import { buildThreadTree, flattenThreadBranch, type ThreadTreeRow } from "./sidebar/threadTree";
+import {
+  buildThreadTree,
+  flattenThreadBranch,
+  sidebarParentCandidates,
+  type ThreadTreeRow,
+} from "./sidebar/threadTree";
 import {
   draftTerminalLabel,
   SidebarDraftBlock,
@@ -679,6 +687,18 @@ function useSidebarThreads(input: {
     workingShelfExpanded,
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
     projectFolders,
+    expandThreadBranch: (threadKey: string) => {
+      const path = [threadKey];
+      let parent = threadTree?.parentByKey.get(threadKey);
+      while (parent !== undefined) {
+        path.push(parent);
+        parent = threadTree?.parentByKey.get(parent);
+      }
+      setExpandedBranchKeys((current) => {
+        const closed = path.filter((key) => !current.includes(key));
+        return closed.length === 0 ? current : [...current, ...closed];
+      });
+    },
     toggleThreadBranch: (threadKey: string) =>
       setExpandedBranchKeys((current) =>
         current.includes(threadKey)
@@ -1050,6 +1070,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
+  const setThreadSidebarParent = useOrchestrationCommand(threadEnvironment.setSidebarParent, {
+    reportFailure: false,
+  });
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
@@ -1133,6 +1156,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const queuePendingFileDrop = useSidebarPendingFileDropStore((s) => s.queuePendingFileDrop);
   const clearPendingFileDrop = useSidebarPendingFileDropStore((s) => s.clearPendingFileDrop);
   const [renamingThreadRef, setRenamingThreadRef] = useState<ScopedThreadRef | null>(null);
+  const [sidebarParentPicker, setSidebarParentPicker] = useState<ScopedThreadRef | null>(null);
   const canOperateRenamingThread = useEnvironmentScope(
     renamingThreadRef?.environmentId ?? null,
     AuthOrchestrationOperateScope,
@@ -1443,6 +1467,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     workingShelfExpanded,
     toggleWorkingShelf,
     projectFolders,
+    expandThreadBranch,
     toggleThreadBranch,
     toggleProjectFolder,
     toggleProjectFolderShowAll,
@@ -1477,6 +1502,41 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
   });
+
+  const sidebarParentSource =
+    sidebarParentPicker === null
+      ? undefined
+      : listedThreads.find(
+          (thread) => threadShellKey(thread) === scopedThreadKey(sidebarParentPicker),
+        );
+  const sidebarParentChoices =
+    sidebarParentSource === undefined
+      ? []
+      : sidebarParentCandidates(sidebarParentSource, activeThreads, listedThreads);
+
+  async function moveThreadInSidebar(target: ScopedThreadRef, parentThreadId: ThreadId | null) {
+    const result = await setThreadSidebarParent({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, parentThreadId },
+    });
+    if (result._tag === "Success") {
+      if (parentThreadId !== null) {
+        expandThreadBranch(scopedThreadKey(scopeThreadRef(target.environmentId, parentThreadId)));
+      }
+      return true;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt("Could not move thread"),
+          description:
+            thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt("An error occurred."),
+        }),
+      );
+    }
+    return false;
+  }
 
   // Ranked across environments as the palette ranks them, so one
   // environment's list does not sit above another's better matches; rows
@@ -2804,6 +2864,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const supportsAutoSettleOptOut =
           serverConfigs.get(thread.environmentId)?.environment.capabilities
             .threadAutoSettleOptOut === true;
+        const supportsSidebarParent =
+          boringSidebarEnabled &&
+          serverConfigs.get(thread.environmentId)?.environment.capabilities.threadSidebarParent ===
+            true &&
+          thread.archivedAt === null &&
+          isListedThreadLineage(thread.lineage);
         const isRegeneratingTitle = thread.titleRegeneration != null;
         const isSettled = settledThreadKeysRef.current.has(threadKey);
         const isSnoozed = snoozedThreadKeysRef.current.has(threadKey);
@@ -2854,6 +2920,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 readCanMoveThreads(threadRef.environmentId),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
               canRename: !fromSearch,
+              canMoveUnder:
+                supportsSidebarParent &&
+                activeKeys.includes(threadKey) &&
+                sidebarParentCandidates(thread, activeThreads, listedThreads).length > 0,
+              canMoveToTopLevel:
+                supportsSidebarParent && sidebarParentThreadIdOf(thread.lineage) !== null,
               supports: {
                 settlement: configLoaded,
                 autoSettleOptOut: supportsAutoSettleOptOut,
@@ -2980,6 +3052,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           }
           case "rename":
             startThreadRename(threadRef, thread.title);
+            return;
+          case "move-under":
+            setSidebarParentPicker(threadRef);
+            return;
+          case "move-to-top-level":
+            await moveThreadInSidebar(threadRef, null);
             return;
           case "share-guest":
             openGuestShareDialog(threadRef);
@@ -3202,6 +3280,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
+      {sidebarParentPicker === null || sidebarParentSource === undefined ? null : (
+        <SidebarThreadParentPicker
+          key={scopedThreadKey(sidebarParentPicker)}
+          candidates={sidebarParentChoices}
+          onClose={() => setSidebarParentPicker(null)}
+          onSelect={(parentId) => moveThreadInSidebar(sidebarParentPicker, parentId)}
+        />
+      )}
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"

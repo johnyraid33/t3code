@@ -1,7 +1,12 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { buildThreadTree, flattenThreadBranch, type ThreadTreeInput } from "./threadTree";
+import {
+  buildThreadTree,
+  flattenThreadBranch,
+  sidebarParentCandidates,
+  type ThreadTreeInput,
+} from "./threadTree";
 
 const environmentId = EnvironmentId.make("env");
 const key = (id: string) => scopedThreadKey(scopeThreadRef(environmentId, ThreadId.make(id)));
@@ -15,6 +20,7 @@ function thread(
     createdAt?: string;
     sideChat?: boolean;
     projectId?: string;
+    sidebarParentThreadId?: string | null;
   } = {},
 ): ThreadTreeInput {
   return {
@@ -27,11 +33,28 @@ function thread(
       parentThreadId: parent === null ? null : ThreadId.make(parent),
       relationshipToParent: parent === null ? null : (options.relationship ?? "subagent"),
       ...(options.sideChat === undefined ? {} : { sideChat: options.sideChat }),
+      ...(options.sidebarParentThreadId === undefined
+        ? {}
+        : {
+            sidebarParentThreadId:
+              options.sidebarParentThreadId === null
+                ? null
+                : ThreadId.make(options.sidebarParentThreadId),
+          }),
     },
   };
 }
 
 describe("buildThreadTree", () => {
+  it("uses a manual parent for ordinary threads and can explicitly lift a fork", () => {
+    const tree = buildThreadTree([
+      thread("main"),
+      thread("ordinary", null, { sidebarParentThreadId: "main" }),
+      thread("lifted", "main", { relationship: "fork", sidebarParentThreadId: null }),
+    ]);
+    expect([...tree.nestedKeys]).toEqual([key("ordinary")]);
+  });
+
   it("nests forks, subagents and delegated tasks under their parent", () => {
     const tree = buildThreadTree([
       thread("main"),
@@ -91,6 +114,25 @@ describe("buildThreadTree", () => {
       thread("early", "main", { createdAt: "2026-12-01T09:00:00Z" }),
     ]);
     expect(tree.childrenByParentKey.get(key("main"))?.map((t) => t.id)).toEqual(["early", "late"]);
+  });
+});
+
+describe("sidebarParentCandidates", () => {
+  it("keeps eligible project peers and excludes the source, current parent and descendants", () => {
+    const source = thread("source", null, { sidebarParentThreadId: "parent" });
+    const threads = [
+      source,
+      thread("parent"),
+      thread("child", "source", { relationship: "fork" }),
+      thread("grandchild", null, { sidebarParentThreadId: "child" }),
+      thread("peer"),
+      thread("other-project", null, { projectId: "other" }),
+      { ...thread("elsewhere"), environmentId: EnvironmentId.make("other") },
+      thread("archived", null, { archivedAt: "2026-12-01T00:00:00Z" }),
+    ];
+    expect(
+      sidebarParentCandidates(source, threads, threads).map((candidate) => candidate.id),
+    ).toEqual(["peer"]);
   });
 });
 

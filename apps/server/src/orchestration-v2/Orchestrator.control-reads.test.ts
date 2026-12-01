@@ -92,6 +92,115 @@ const makeTestLayer = (
   );
 const layerTest = makeTestLayer();
 
+it.effect("persists sidebar parenting without changing creation lineage", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projectId = ProjectId.make("project:sidebar-parent");
+    const parentId = ThreadId.make("sidebar-parent");
+    const childId = ThreadId.make("sidebar-child");
+    for (const threadId of [parentId, childId]) {
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`create:${threadId}`),
+        threadId,
+        projectId,
+        title: threadId,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+    }
+
+    const before = yield* orchestrator.getThreadProjection(childId);
+    const command = {
+      type: "thread.sidebar-parent.set",
+      commandId: CommandId.make("sidebar-attach"),
+      threadId: childId,
+      parentThreadId: parentId,
+    } as const;
+    const attached = yield* orchestrator.dispatch(command);
+    assert.deepEqual(
+      attached.storedEvents.map(({ event }) => event.type),
+      ["thread.metadata-updated"],
+    );
+    assert.isTrue((yield* orchestrator.dispatch(command)).replayed);
+    const expectedLineage = { ...before.thread.lineage, sidebarParentThreadId: parentId };
+    assert.deepEqual(
+      (yield* orchestrator.getThreadProjection(childId)).thread.lineage,
+      expectedLineage,
+    );
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    assert.deepEqual((yield* projections.getThreadShell(childId))?.lineage, expectedLineage);
+
+    yield* orchestrator.dispatch({
+      ...command,
+      commandId: CommandId.make("sidebar-detach"),
+      parentThreadId: null,
+    });
+    assert.deepEqual((yield* projections.getThreadShell(childId))?.lineage, {
+      ...before.thread.lineage,
+      sidebarParentThreadId: null,
+    });
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("rejects invalid sidebar parents and serializes opposing moves", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projectId = ProjectId.make("project:sidebar-parent");
+    const first = ThreadId.make("sidebar-first");
+    const second = ThreadId.make("sidebar-second");
+    const archived = ThreadId.make("sidebar-archived");
+    const otherProject = ThreadId.make("sidebar-other-project");
+    for (const threadId of [first, second, archived, otherProject]) {
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`create:${threadId}`),
+        threadId,
+        projectId: threadId === otherProject ? ProjectId.make("project:other") : projectId,
+        title: threadId,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+    }
+    yield* orchestrator.dispatch({
+      type: "thread.archive",
+      commandId: CommandId.make("sidebar-archive"),
+      threadId: archived,
+    });
+    const move = (threadId: ThreadId, parentThreadId: ThreadId) =>
+      orchestrator.dispatch({
+        type: "thread.sidebar-parent.set",
+        commandId: CommandId.make(`sidebar:${threadId}:${parentThreadId}`),
+        threadId,
+        parentThreadId,
+      });
+
+    for (const parent of [first, archived, otherProject, ThreadId.make("sidebar-missing")]) {
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(move(first, parent))));
+    }
+    const results = yield* Effect.forEach(
+      [
+        [first, second],
+        [second, first],
+      ] as const,
+      ([threadId, parentId]) => Effect.exit(move(threadId, parentId)),
+      { concurrency: "unbounded" },
+    );
+    assert.lengthOf(results.filter(Exit.isSuccess), 1);
+    assert.lengthOf(results.filter(Exit.isFailure), 1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect.each(
   (["provider.switch", "thread.model-selection.set"] as const).flatMap((type) =>
     [
