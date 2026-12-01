@@ -215,7 +215,7 @@ describe("sidebar numbered jumps", () => {
     stack.defer(() => useComposerDraftStore.setState(initial, true));
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     const web = project("web");
     vi.mocked(useProjects).mockReturnValue([web]);
@@ -287,6 +287,7 @@ describe("sidebar project labels for older records", () => {
       stack.defer(() => __setClientSettingsForTests(previousSettings));
       __setClientSettingsForTests({
         ...DEFAULT_CLIENT_SETTINGS,
+        boringSidebarEnabled: false,
         sidebarProjectGroupingMode: mode,
       });
       const older = { ...project("older"), title: "Desktop", workspaceRoot: "/projects/Desktop" };
@@ -1025,7 +1026,11 @@ describe("sidebar thread card layout", () => {
     stack.defer(() => style.remove());
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarRowLayout: layout });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: false,
+      sidebarRowLayout: layout,
+    });
     const shortProject = project("web");
     const longName = "a-project-name-long-enough-to-crowd-any-line-it-is-placed-on";
     const remoteId = EnvironmentId.make("remote");
@@ -1188,5 +1193,58 @@ describe("sidebar thread card layout", () => {
       await userEvent.hover(card);
       expect(overflowingParts(card), `${state} hovered`).toEqual([]);
     }
+  });
+});
+
+describe("sidebar thread tree in project folders", () => {
+  function setupTree() {
+    const web = project("web");
+    const environmentId = EnvironmentId.make("local");
+    const main = threadShell(web.id, 0);
+    const child = (index: number, relationship: "fork" | "subagent") =>
+      makeThreadFixture({
+        environmentId,
+        id: ThreadId.make(`thread-${index}`),
+        projectId: web.id,
+        title: `Child ${index}`,
+        lineage: {
+          rootThreadId: main.id,
+          parentThreadId: main.id,
+          relationshipToParent: relationship,
+        },
+      });
+    const subagent = child(1, "subagent");
+    const fork = child(2, "fork");
+    vi.mocked(useProjects).mockReturnValue([web]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([main, subagent, fork]);
+    return { web, main, subagent, fork };
+  }
+
+  it("shows a thread's child threads under it, closed until opened", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+    const { main } = setupTree();
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    await expect.element(screen.getByText(main.title).first()).toBeInTheDocument();
+    // Subagents are hidden from every list, and a fork is listed once, under its parent.
+    await expect.element(screen.getByText("Child 1")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Child 2")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Show 2 child threads" }));
+
+    await expect.element(screen.getByText("Child 1")).toBeInTheDocument();
+    await expect.element(screen.getByText("Child 2")).toBeInTheDocument();
+    await expect.element(screen.getByTestId("sidebar-tree-guide").first()).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Hide 2 child threads" }));
+    await expect.element(screen.getByText("Child 1")).not.toBeInTheDocument();
   });
 });

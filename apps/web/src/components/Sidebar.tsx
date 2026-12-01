@@ -280,6 +280,7 @@ import {
   type SidebarProviderEntry,
   type SidebarSweepAction,
 } from "./sidebar/SidebarThreadRow";
+import { buildThreadTree, flattenThreadBranch, type ThreadTreeRow } from "./sidebar/threadTree";
 import {
   draftTerminalLabel,
   SidebarDraftBlock,
@@ -355,6 +356,10 @@ const SETTLED_TAIL_PAGE_COUNT = 25;
 const REVEAL_ROW_CLASS_NAME =
   "flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground aria-disabled:cursor-default";
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
+// Threads whose branch of child threads the user opened in a project folder.
+const THREAD_BRANCHES_EXPANDED_KEY = "t3code:sidebar:thread-branches-expanded";
+const ExpandedBranchKeysSchema = Schema.Array(Schema.String);
+const NO_EXPANDED_BRANCHES: readonly string[] = [];
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
 
@@ -492,6 +497,11 @@ function useSidebarThreads(input: {
     false,
     Schema.Boolean,
   );
+  const [expandedBranchKeys, setExpandedBranchKeys] = useLocalStorage(
+    THREAD_BRANCHES_EXPANDED_KEY,
+    NO_EXPANDED_BRANCHES,
+    ExpandedBranchKeysSchema,
+  );
   // Shared with the old per-project sidebar, so folders keep their open state.
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
@@ -552,10 +562,36 @@ function useSidebarThreads(input: {
   const visibleWorkingThreads = workingShelfExpanded
     ? workingThreads
     : routeThreadOnly(workingThreads, routeRowThreadKey);
+  // Threads spawned by another (forks, subagents, delegated tasks) hang under it in its folder.
+  // Subagents are hidden from every list, so any thread the sidebar does not list can join a branch.
+  const threadTree = (() => {
+    if (folderGroups === null) return null;
+    const listedKeys = new Set(partition.visibleThreads.map(threadShellKey));
+    const activeKeys = new Set(activeThreads.map(threadShellKey));
+    return buildThreadTree(
+      threads.filter((thread) => {
+        const key = threadShellKey(thread);
+        return activeKeys.has(key) || !listedKeys.has(key);
+      }),
+    );
+  })();
+  const activeThreadKeys = new Set(activeThreads.map(threadShellKey));
+  const expandedBranchKeySet: ReadonlySet<string> = new Set(expandedBranchKeys);
+  // A branch whose parent is not an active thread of the folder lists its threads at the top.
+  const isBranchRoot = (thread: EnvironmentThreadShell) => {
+    if (threadTree === null) return true;
+    const key = threadShellKey(thread);
+    return !threadTree.nestedKeys.has(key) || !activeThreadKeys.has(threadTree.rootKeyOf(key));
+  };
+  const routeRootKey =
+    routeRowThreadKey === null || threadTree === null
+      ? routeRowThreadKey
+      : threadTree.rootKeyOf(routeRowThreadKey);
   const projectFolders =
     folderGroups === null
       ? null
       : groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty).map((folder) => {
+          const rootThreads = folder.threads.filter(isBranchRoot);
           const collapsed = !resolveProjectExpanded(
             projectExpandedById,
             sidebarFolderExpansionKeys(folder.group),
@@ -563,18 +599,36 @@ function useSidebarThreads(input: {
           const showAll = !collapsed && showAllFolderKeys.has(folder.group.projectKey);
           // A closed folder previews nothing; either way the open thread stays listed.
           const previewCount = collapsed ? 0 : FOLDER_PREVIEW_COUNT;
-          const tail = folder.threads.slice(previewCount);
-          const hidden = tail.filter((thread) => threadShellKey(thread) !== routeRowThreadKey);
+          const tail = rootThreads.slice(previewCount);
+          // The open thread keeps its folder row listed, even from inside a closed branch.
+          const hidden = tail.filter((thread) => threadShellKey(thread) !== routeRootKey);
           const listsAll = showAll || hidden.length === 0;
+          const listedRoots = listsAll
+            ? rootThreads
+            : [...rootThreads.slice(0, previewCount), ...routeThreadOnly(tail, routeRootKey)];
           return {
             group: folder.group,
             collapsed,
-            threads: listsAll
-              ? folder.threads
-              : [
-                  ...folder.threads.slice(0, previewCount),
-                  ...routeThreadOnly(tail, routeRowThreadKey),
-                ],
+            threads: listedRoots,
+            // Each listed thread with the open part of its branch under it, in list order.
+            rows:
+              threadTree === null
+                ? listedRoots.map((thread): ThreadTreeRow<EnvironmentThreadShell> => ({
+                    thread,
+                    key: threadShellKey(thread),
+                    parentKey: null,
+                    depth: 0,
+                    childCount: 0,
+                    expanded: false,
+                  }))
+                : listedRoots.flatMap((thread) =>
+                    flattenThreadBranch(
+                      thread,
+                      threadTree,
+                      expandedBranchKeySet,
+                      routeRowThreadKey,
+                    ),
+                  ),
             hiddenThreads: listsAll ? EMPTY_THREADS : hidden,
             canShowLess: showAll && hidden.length > 0,
           };
@@ -583,7 +637,7 @@ function useSidebarThreads(input: {
     ...pinnedThreads,
     ...(projectFolders === null
       ? activeThreads
-      : projectFolders.flatMap((folder) => folder.threads)),
+      : projectFolders.flatMap((folder) => folder.rows.map((row) => row.thread))),
     ...visibleWorkingThreads,
     ...visibleSnoozedThreads,
     ...renderedSettledThreads,
@@ -625,6 +679,12 @@ function useSidebarThreads(input: {
     workingShelfExpanded,
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
     projectFolders,
+    toggleThreadBranch: (threadKey: string) =>
+      setExpandedBranchKeys((current) =>
+        current.includes(threadKey)
+          ? current.filter((key) => key !== threadKey)
+          : [...current, threadKey],
+      ),
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
       setProjectExpanded(keys, !resolveProjectExpanded(projectExpandedById, keys));
@@ -1383,6 +1443,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     workingShelfExpanded,
     toggleWorkingShelf,
     projectFolders,
+    toggleThreadBranch,
     toggleProjectFolder,
     toggleProjectFolderShowAll,
     renderedSettledThreads,
@@ -2090,7 +2151,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectFolders
       ?.map(
         (folder) =>
-          `${folder.group.projectKey}:${folder.canShowLess}:${folder.threads.map(threadShellKey).join(",")}`,
+          `${folder.group.projectKey}:${folder.canShowLess}:${folder.rows.map((row) => row.key).join(",")}`,
       )
       .join("\n") ?? "",
     visibleDraftSessionCount,
@@ -3577,6 +3638,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       section: SidebarSection,
                       // The tree row of the project folder this row sits in.
                       folderRow?: string,
+                      // Set on a folder row that is part of a thread's branch of child threads.
+                      treeRow?: ThreadTreeRow<EnvironmentThreadShell>,
                     ) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
@@ -3604,11 +3667,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           variant={rowVariant}
                           layout={rowLayout}
                           navigationParent={
+                            treeRow?.parentKey ??
                             folderRow ??
                             (section === "working" || section === "snoozed" || section === "settled"
                               ? `shelf:${section}`
                               : undefined)
                           }
+                          treeDepth={treeRow?.depth}
+                          treeChildCount={treeRow?.childCount}
+                          treeExpanded={treeRow?.expanded}
+                          onToggleTreeBranch={toggleThreadBranch}
                           variantAction={
                             section === "snoozed"
                               ? "unsnooze"
@@ -3719,8 +3787,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               onContextMenu={handleProjectFolderContextMenu}
                             />,
                           );
-                          for (const thread of folder.threads) {
-                            items.push(renderThreadRow(thread, "active", folderRow));
+                          for (const row of folder.rows) {
+                            items.push(renderThreadRow(row.thread, "active", folderRow, row));
                           }
                           if (showMore || folder.canShowLess) {
                             items.push(

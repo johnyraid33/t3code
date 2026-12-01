@@ -1,0 +1,127 @@
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+import { buildThreadTree, flattenThreadBranch, type ThreadTreeInput } from "./threadTree";
+
+const environmentId = EnvironmentId.make("env");
+const key = (id: string) => scopedThreadKey(scopeThreadRef(environmentId, ThreadId.make(id)));
+
+function thread(
+  id: string,
+  parent: string | null = null,
+  options: {
+    relationship?: "fork" | "subagent";
+    archivedAt?: string | null;
+    createdAt?: string;
+    sideChat?: boolean;
+    projectId?: string;
+  } = {},
+): ThreadTreeInput {
+  return {
+    id: ThreadId.make(id),
+    environmentId,
+    projectId: options.projectId ?? "project",
+    archivedAt: options.archivedAt ?? null,
+    createdAt: options.createdAt ?? `2026-12-01T00:00:${id.length.toString().padStart(2, "0")}Z`,
+    lineage: {
+      parentThreadId: parent === null ? null : ThreadId.make(parent),
+      relationshipToParent: parent === null ? null : (options.relationship ?? "subagent"),
+      ...(options.sideChat === undefined ? {} : { sideChat: options.sideChat }),
+    },
+  };
+}
+
+describe("buildThreadTree", () => {
+  it("nests forks, subagents and delegated tasks under their parent", () => {
+    const tree = buildThreadTree([
+      thread("main"),
+      thread("sub", "main"),
+      thread("fork", "main", { relationship: "fork" }),
+    ]);
+    expect(tree.childrenByParentKey.get(key("main"))?.map((t) => t.id)).toEqual(
+      expect.arrayContaining(["sub", "fork"]),
+    );
+    expect([...tree.nestedKeys].toSorted()).toEqual([key("fork"), key("sub")].toSorted());
+  });
+
+  it("keeps a thread at the top when its parent is missing or archived", () => {
+    const tree = buildThreadTree([
+      thread("orphan", "gone"),
+      thread("main", null, { archivedAt: "2026-12-01T00:00:00Z" }),
+      thread("child", "main"),
+    ]);
+    expect(tree.nestedKeys.size).toBe(0);
+  });
+
+  it("never hides threads in a parent loop", () => {
+    const tree = buildThreadTree([thread("a", "b"), thread("b", "a")]);
+    expect(tree.nestedKeys.size).toBe(0);
+  });
+
+  it("keeps a thread in its own project's folder", () => {
+    const tree = buildThreadTree([
+      thread("main"),
+      thread("moved", "main", { relationship: "fork", projectId: "other" }),
+    ]);
+    expect(tree.nestedKeys.size).toBe(0);
+  });
+
+  it("finds the top of a chain of parents", () => {
+    const tree = buildThreadTree([
+      thread("main"),
+      thread("child", "main"),
+      thread("leaf", "child"),
+    ]);
+    expect(tree.rootKeyOf(key("leaf"))).toBe(key("main"));
+    expect(tree.rootKeyOf(key("main"))).toBe(key("main"));
+  });
+
+  it("leaves side chats out of the tree", () => {
+    const tree = buildThreadTree([
+      thread("main"),
+      thread("side", "main", { relationship: "fork", sideChat: true }),
+    ]);
+    expect(tree.nestedKeys.size).toBe(0);
+  });
+
+  it("orders siblings oldest first", () => {
+    const tree = buildThreadTree([
+      thread("main"),
+      thread("late", "main", { createdAt: "2026-12-01T10:00:00Z" }),
+      thread("early", "main", { createdAt: "2026-12-01T09:00:00Z" }),
+    ]);
+    expect(tree.childrenByParentKey.get(key("main"))?.map((t) => t.id)).toEqual(["early", "late"]);
+  });
+});
+
+describe("flattenThreadBranch", () => {
+  const all = [
+    thread("main"),
+    thread("child", "main", { createdAt: "2026-12-01T09:00:00Z" }),
+    thread("grandchild", "child"),
+  ];
+  const tree = buildThreadTree(all);
+  const root = all[0]!;
+
+  it("lists only the parent while its branch is closed", () => {
+    const rows = flattenThreadBranch(root, tree, new Set(), null);
+    expect(rows.map((row) => [row.thread.id, row.depth, row.expanded])).toEqual([
+      ["main", 0, false],
+    ]);
+    expect(rows[0]?.childCount).toBe(1);
+  });
+
+  it("lists open branches depth first", () => {
+    const rows = flattenThreadBranch(root, tree, new Set([key("main"), key("child")]), null);
+    expect(rows.map((row) => [row.thread.id, row.depth])).toEqual([
+      ["main", 0],
+      ["child", 1],
+      ["grandchild", 2],
+    ]);
+  });
+
+  it("opens every branch above the thread on screen", () => {
+    const rows = flattenThreadBranch(root, tree, new Set(), key("grandchild"));
+    expect(rows.map((row) => row.thread.id)).toEqual(["main", "child", "grandchild"]);
+  });
+});
