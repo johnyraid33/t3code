@@ -61,6 +61,7 @@ import { AddProviderInstanceWizardSteps } from "./AddProviderInstanceWizardSteps
 import { AcpRegistrySearchStep, useAcpRegistrySearch } from "./AcpRegistrySearchStep";
 import { ProviderWizardAuthenticationStep } from "./ProviderWizardAuthenticationStep";
 import { resolveOfficialAcpRegistryIconUrl } from "./AcpRegistryIcon";
+import { AddClaudeAccountDialog } from "./AddClaudeAccountDialog";
 import { AddManagedCodexAccountDialog } from "./CodexSetupSection";
 import { MultipleAccountsNote } from "./MultipleAccountsNote";
 import { ProviderEnvironmentSection } from "./ProviderInstanceCard";
@@ -172,6 +173,7 @@ export function AddProviderInstanceDialog({
 
   const [wizardStep, setWizardStep] = useState(0);
   const [addingChatGptAccount, setAddingChatGptAccount] = useState(false);
+  const [addingClaudeAccount, setAddingClaudeAccount] = useState(false);
   // Drivers the administrator's policy leaves out are not offered at all.
   const managedPolicy = useManagedPolicy(environmentId);
   const featuredDriverOptions = FEATURED_DRIVER_OPTIONS.filter((option) =>
@@ -213,6 +215,7 @@ export function AddProviderInstanceDialog({
   const showRegistrySearch =
     !createdInstanceId &&
     !addingChatGptAccount &&
+    !addingClaudeAccount &&
     wizardStep === 0 &&
     !(isAcpRegistry && isManualAcpConfiguration);
   // Searches while Show more is closed, so the fold opens on results.
@@ -446,6 +449,18 @@ export function AddProviderInstanceDialog({
     if (isAcpRegistry) void handleSave();
     else navigateToStep(wizardStep + 1);
   };
+
+  if (addingClaudeAccount) {
+    return (
+      <AddClaudeAccountDialog
+        environmentId={environmentId}
+        onClose={() => onOpenChange(false)}
+        onAccountCreated={(instanceId) =>
+          onCreated?.(instanceId, ProviderDriverKind.make("claudeAgent"))
+        }
+      />
+    );
+  }
 
   if (addingChatGptAccount) {
     return (
@@ -790,6 +805,15 @@ export function AddProviderInstanceDialog({
                       onClick={() => setAddingChatGptAccount(true)}
                     />
                   )}
+                </>
+              ) : wizardStep === 0 && driver === "claudeAgent" ? (
+                <>
+                  <Button variant="outline" size="sm" onClick={() => navigateToStep(1)}>
+                    <T>Configure manually</T>
+                  </Button>
+                  <Button size="sm" onClick={() => setAddingClaudeAccount(true)}>
+                    <T>Add Claude account</T>
+                  </Button>
                 </>
               ) : wizardStep < (isAcpRegistry ? 1 : 2) ? (
                 <Button

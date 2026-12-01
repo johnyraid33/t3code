@@ -126,6 +126,68 @@ export function modelFallbackBannerItem(
   };
 }
 
+export function accountSwitchBannerItem(
+  {
+    fromName,
+    toName,
+    fromUsedPercent,
+    toUsedPercent,
+    resetsAt,
+    timestampFormat,
+    onSwitch,
+    onDismiss,
+  }: {
+    readonly fromName: string;
+    readonly toName: string;
+    readonly fromUsedPercent: number;
+    readonly toUsedPercent: number;
+    readonly resetsAt: string | null;
+    readonly timestampFormat: TimestampFormat;
+    readonly onSwitch: () => void;
+    readonly onDismiss: () => void;
+  },
+  resolve: MessageResolver = m,
+): ComposerBannerStackItem {
+  const used = resolve(
+    msg("{provider} is {used}% used", { provider: fromName, used: fromUsedPercent }),
+  );
+  return {
+    id: "account-switch-hint",
+    variant: "info",
+    icon: <GaugeIcon />,
+    title: resolve(msg("Switch to {provider}?", { provider: toName })),
+    description: resetsAt
+      ? resolve(
+          msg("{used} · resets {time}. {provider} has {remaining}% left.", {
+            used,
+            time: formatUpcomingTimestamp(
+              resetsAt,
+              timestampFormat,
+              Date.now(),
+              undefined,
+              resolve,
+            ),
+            provider: toName,
+            remaining: 100 - toUsedPercent,
+          }),
+        )
+      : resolve(
+          msg("{used}. {provider} has {remaining}% left.", {
+            used,
+            provider: toName,
+            remaining: 100 - toUsedPercent,
+          }),
+        ),
+    actions: (
+      <Button size="xs" variant="ghost" onClick={onSwitch}>
+        {resolve(msg("Use {provider}", { provider: toName }))}
+      </Button>
+    ),
+    dismissLabel: resolve(msg("Dismiss account suggestion")),
+    onDismiss,
+  };
+}
+
 function UsageLimitsBannerBody({
   report,
   environmentId,

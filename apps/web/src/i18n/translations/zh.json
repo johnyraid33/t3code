@@ -13297,5 +13297,21 @@
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {正在搜索 PR} completed {已搜索 PR} failed {搜索 PR 失败} declined {已拒绝搜索 PR} stopped {已停止搜索 PR} other {正在搜索 PR}}",
   "0ab16faca23d31b4": "附加到聊天",
   "5fa1bf9356566f49": "请打开此捕获所属的聊天，然后重试。",
-  "fe58cbefbe807434": "暂存此提示词前，请重试或移除上传失败的文件"
+  "fe58cbefbe807434": "暂存此提示词前，请重试或移除上传失败的文件",
+  "937c5e4e319b6468": "{provider} is {used}% used",
+  "9f30fa01731697ff": "Switch to {provider}?",
+  "440bfc40a6a01e05": "{used} · resets {time}. {provider} has {remaining}% left.",
+  "dcf3fcce4b771c8a": "{used}. {provider} has {remaining}% left.",
+  "0c5f24ba4be2d212": "Use {provider}",
+  "b8fb844fb32d5eb9": "Dismiss account suggestion",
+  "68f4e4a9fc9ca278": "Work",
+  "6046ad33958ccc6a": "Add Claude account",
+  "eacf9c8eee624070": "Step 2 of 2 · Sign in",
+  "020d0f52a8521262": "Step 1 of 2 · Each account keeps its own sign-in and limits.",
+  "20178f457856522d": "Sign in to the other account",
+  "12d2515703bf373f": "Run this in a terminal on the machine that runs T3 Code, and sign in with the account you want to add. This page notices when you are done.",
+  "c515fac5f810cae1": "Copy sign-in command",
+  "f932d120942f1c12": "Waiting for sign-in…",
+  "a908f7c7b4f3af85": "Shown in the provider list, model picker and Usage.",
+  "70403e6595fa2855": "Add Claude account"
 }

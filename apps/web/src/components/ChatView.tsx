@@ -370,7 +370,8 @@ import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
-import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
+import { accountSwitchBannerItem, modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
+import { suggestAccountSwitch } from "@t3tools/shared/accountSwitchHint";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { resolveThreadSyncPhase } from "../threadSync";
 import { hasAvailableCompactionProvider } from "./chat/compaction.logic";
@@ -1880,6 +1881,7 @@ export default function ChatView(props: ChatViewProps) {
     resumeCompactionPermanentlyDismissed,
     setResumeCompactionPermanentlyDismissed,
   ]);
+  const [dismissedAccountSwitch, setDismissedAccountSwitch] = useState<string | null>(null);
   const [dismissedFallbackWindow, setDismissedFallbackWindow] = useLocalStorage(
     `t3code:fallback-notice-dismissed:${environmentId}`,
     null,
@@ -2855,6 +2857,39 @@ export default function ChatView(props: ChatViewProps) {
             ),
           ]
         : [];
+    // Only a thread that has not started yet can change account; a running one is locked to its own.
+    const accountSwitchHint =
+      !isServerThread && activeProviderInstanceId !== null
+        ? suggestAccountSwitch(activeProviderInstanceId, providerStatuses)
+        : null;
+    const accountSwitchKey = accountSwitchHint
+      ? `${accountSwitchHint.from.instanceId}>${accountSwitchHint.to.instanceId}`
+      : null;
+    const accountSwitchItems: ComposerBannerStackItem[] =
+      accountSwitchHint && accountSwitchKey !== dismissedAccountSwitch
+        ? [
+            accountSwitchBannerItem(
+              {
+                fromName: accountSwitchHint.from.displayName ?? accountSwitchHint.from.driver,
+                toName: accountSwitchHint.to.displayName ?? accountSwitchHint.to.driver,
+                fromUsedPercent: accountSwitchHint.fromUsedPercent,
+                toUsedPercent: accountSwitchHint.toUsedPercent,
+                resetsAt: accountSwitchHint.fromResetsAt,
+                timestampFormat,
+                onSwitch: () => {
+                  const target = accountSwitchHint.to;
+                  const model =
+                    target.models.find((candidate) => candidate.slug === activeUsageModel)?.slug ??
+                    target.models.find((candidate) => candidate.isDefault)?.slug ??
+                    target.models[0]?.slug;
+                  if (model !== undefined) onProviderModelSelectStable(target.instanceId, model);
+                },
+                onDismiss: () => setDismissedAccountSwitch(accountSwitchKey),
+              },
+              messages,
+            ),
+          ]
+        : [];
     const limitRecoveryItems = limitRecoveryBanner === null ? [] : [limitRecoveryBanner];
     const extensionStatusBanner = extensionStatusBannerItem(
       deriveProviderExtensionStatuses(serverProjection),
@@ -2879,6 +2914,7 @@ export default function ChatView(props: ChatViewProps) {
       return [
         ...feedbackBannerItems,
         ...fallbackItems,
+        ...accountSwitchItems,
         ...limitRecoveryItems,
         ...extensionStatusItems,
         ...usageLimitsItems,
@@ -2892,6 +2928,7 @@ export default function ChatView(props: ChatViewProps) {
     return [
       ...feedbackBannerItems,
       ...fallbackItems,
+      ...accountSwitchItems,
       ...limitRecoveryItems,
       ...extensionStatusItems,
       ...usageLimitsItems,
