@@ -39,15 +39,17 @@ const keyOf = (thread: Pick<ThreadTreeInput, "id" | "environmentId">) =>
   scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
 
 /**
- * Groups threads under the thread that spawned them: forks, subagents and delegated tasks.
- * Side chats and workflow steps live inside their parent's view, never in the list.
+ * Groups threads under the thread that spawned them, such as forks, launched threads and threads
+ * moved under a peer. Subagents, side chats and workflow steps live in their parent's view, never in the list.
  * A thread whose parent is missing, archived or itself a descendant stays at the top level,
  * so no thread disappears from the sidebar.
  */
 export function buildThreadTree<T extends ThreadTreeInput>(threads: readonly T[]): ThreadTree<T> {
   const byKey = new Map<string, T>();
   for (const thread of threads) {
-    if (thread.archivedAt === null) byKey.set(keyOf(thread), thread);
+    if (thread.archivedAt === null && isListedThreadLineage(thread.lineage)) {
+      byKey.set(keyOf(thread), thread);
+    }
   }
   const parentKeyOf = (thread: T): string | null => {
     const parentThreadId = sidebarParentThreadIdOf(thread.lineage);

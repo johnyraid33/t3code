@@ -570,8 +570,8 @@ function useSidebarThreads(input: {
   const visibleWorkingThreads = workingShelfExpanded
     ? workingThreads
     : routeThreadOnly(workingThreads, routeRowThreadKey);
-  // Threads spawned by another (forks, subagents, delegated tasks) hang under it in its folder.
-  // Subagents are hidden from every list, so any thread the sidebar does not list can join a branch.
+  // Forks, launched threads and threads moved under a peer hang under their parent in its folder.
+  // Subagents stay in the parent's Lineage panel, never in the sidebar.
   const threadTree = (() => {
     if (folderGroups === null) return null;
     const listedKeys = new Set(partition.visibleThreads.map(threadShellKey));

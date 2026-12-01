@@ -55,16 +55,14 @@ describe("buildThreadTree", () => {
     expect([...tree.nestedKeys]).toEqual([key("ordinary")]);
   });
 
-  it("nests forks, subagents and delegated tasks under their parent", () => {
+  it("nests forks under their parent and leaves subagents to the parent's view", () => {
     const tree = buildThreadTree([
       thread("main"),
       thread("sub", "main"),
       thread("fork", "main", { relationship: "fork" }),
     ]);
-    expect(tree.childrenByParentKey.get(key("main"))?.map((t) => t.id)).toEqual(
-      expect.arrayContaining(["sub", "fork"]),
-    );
-    expect([...tree.nestedKeys].toSorted()).toEqual([key("fork"), key("sub")].toSorted());
+    expect(tree.childrenByParentKey.get(key("main"))?.map((t) => t.id)).toEqual(["fork"]);
+    expect([...tree.nestedKeys]).toEqual([key("fork")]);
   });
 
   it("keeps a thread at the top when its parent is missing or archived", () => {
@@ -92,8 +90,8 @@ describe("buildThreadTree", () => {
   it("finds the top of a chain of parents", () => {
     const tree = buildThreadTree([
       thread("main"),
-      thread("child", "main"),
-      thread("leaf", "child"),
+      thread("child", "main", { relationship: "fork" }),
+      thread("leaf", "child", { relationship: "fork" }),
     ]);
     expect(tree.rootKeyOf(key("leaf"))).toBe(key("main"));
     expect(tree.rootKeyOf(key("main"))).toBe(key("main"));
@@ -110,8 +108,8 @@ describe("buildThreadTree", () => {
   it("orders siblings oldest first", () => {
     const tree = buildThreadTree([
       thread("main"),
-      thread("late", "main", { createdAt: "2026-12-01T10:00:00Z" }),
-      thread("early", "main", { createdAt: "2026-12-01T09:00:00Z" }),
+      thread("late", "main", { relationship: "fork", createdAt: "2026-12-01T10:00:00Z" }),
+      thread("early", "main", { relationship: "fork", createdAt: "2026-12-01T09:00:00Z" }),
     ]);
     expect(tree.childrenByParentKey.get(key("main"))?.map((t) => t.id)).toEqual(["early", "late"]);
   });
@@ -139,8 +137,8 @@ describe("sidebarParentCandidates", () => {
 describe("flattenThreadBranch", () => {
   const all = [
     thread("main"),
-    thread("child", "main", { createdAt: "2026-12-01T09:00:00Z" }),
-    thread("grandchild", "child"),
+    thread("child", "main", { relationship: "fork", createdAt: "2026-12-01T09:00:00Z" }),
+    thread("grandchild", "child", { relationship: "fork" }),
   ];
   const tree = buildThreadTree(all);
   const root = all[0]!;

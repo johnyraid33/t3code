@@ -1234,18 +1234,17 @@ describe("sidebar thread tree in project folders", () => {
     );
 
     await expect.element(screen.getByText(main.title).first()).toBeInTheDocument();
-    // Subagents are hidden from every list, and a fork is listed once, under its parent.
-    await expect.element(screen.getByText("Child 1")).not.toBeInTheDocument();
+    // A fork is listed once, under its parent; subagents stay in the parent's view.
     await expect.element(screen.getByText("Child 2")).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: "Show 2 child threads" }));
+    await userEvent.click(screen.getByRole("button", { name: "Show 1 child thread" }));
 
-    await expect.element(screen.getByText("Child 1")).toBeInTheDocument();
     await expect.element(screen.getByText("Child 2")).toBeInTheDocument();
+    await expect.element(screen.getByText("Child 1")).not.toBeInTheDocument();
     await expect.element(screen.getByTestId("sidebar-tree-guide").first()).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: "Hide 2 child threads" }));
-    await expect.element(screen.getByText("Child 1")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Hide 1 child thread" }));
+    await expect.element(screen.getByText("Child 2")).not.toBeInTheDocument();
   });
 
   it("moves an ordinary thread under a project peer and then returns it to the top level", async () => {
