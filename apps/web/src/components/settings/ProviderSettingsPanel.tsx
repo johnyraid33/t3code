@@ -95,6 +95,7 @@ import {
 import { ScrollArea } from "../ui/scroll-area";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { AddClaudeAccountDialog } from "./AddClaudeAccountDialog";
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ExpandableText } from "./ExpandableText";
@@ -611,6 +612,7 @@ export function EnvironmentProviderSettings({
   });
   const [isRefreshingProviders, setIsRefreshingProviders] = useState(false);
   const [isAddInstanceDialogOpen, setIsAddInstanceDialogOpen] = useState(false);
+  const [isAddClaudeAccountOpen, setIsAddClaudeAccountOpen] = useState(false);
   const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | null>(
     targetInstanceId ?? null,
   );
@@ -1124,6 +1126,16 @@ export function EnvironmentProviderSettings({
                     <T>Add provider</T>
                   </button>
                 ) : null}
+                {canAddProvider ? (
+                  <button
+                    type="button"
+                    className="flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-muted/25 hover:text-foreground focus-visible:bg-muted/25 focus-visible:text-foreground sm:px-4"
+                    onClick={() => setIsAddClaudeAccountOpen(true)}
+                  >
+                    <PlusIcon className="size-4 shrink-0" />
+                    <T>Add Claude account</T>
+                  </button>
+                ) : null}
               </div>
             </ScrollArea>
           </div>
@@ -1240,6 +1252,14 @@ export function EnvironmentProviderSettings({
         />
         <CompactIdleThreadsRow />
       </SettingsSection>
+
+      {isAddClaudeAccountOpen && !readOnly ? (
+        <AddClaudeAccountDialog
+          environmentId={environmentId}
+          onClose={() => setIsAddClaudeAccountOpen(false)}
+          onAccountCreated={setSelectedInstanceId}
+        />
+      ) : null}
 
       {isAddInstanceDialogOpen && !readOnly ? (
         <AddProviderInstanceDialog
